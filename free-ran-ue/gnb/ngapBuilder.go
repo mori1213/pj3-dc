@@ -210,8 +210,12 @@ func buildPduSessionResourceSetupResponseTransfer(dlTeid []byte, ranN3Ip string,
 	return transferMessage
 }
 
-func getPduSessionResourceSetupResponseTransfer(dlTeid []byte, ranN3Ip string, qosId int64, nrdcIndicator bool, qosFlowPerTNLInformationItem ie.QosFlowPerTNLInformationItem) ([]byte, error) {
+func getPduSessionResourceSetupResponseTransfer(dlTeid []byte, ranN3Ip string, qosId int64, nrdcIndicator bool, qosFlowPerTNLInformationItem ie.QosFlowPerTNLInformationItem, secondarySession bool) ([]byte, error) {
 	transferMessage := buildPduSessionResourceSetupResponseTransfer(dlTeid, ranN3Ip, qosId, nrdcIndicator, qosFlowPerTNLInformationItem)
+	if secondarySession {
+		// TS 38.413 9.3.4.2: the second session uses the secondary RAN as its DL endpoint.
+		transferMessage.DLQosFlowPerTNLInformation = qosFlowPerTNLInformationItem.QosFlowPerTNLInformation
+	}
 	encodedTransferMessage, err := ie.MarshalBinary(&transferMessage)
 	if err != nil {
 		return nil, fmt.Errorf("error marshal pdu session resource setup response transfer message: %v", err)

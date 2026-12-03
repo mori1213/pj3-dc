@@ -155,7 +155,7 @@ func getNasRegistrationCompleteMessage() *message.RegComplete {
 func buildPduSessionEstablishmentRequest(pduSessionId uint8) ([]byte, error) {
 	pduSessionEstablishmentRequest := &message.PDUSessEstReq{
 		PDUSessId: pduSessionId,
-		PTI:       0x00,
+		PTI:       pduSessionId, // Distinct assigned PTIs for the two establishment requests (TS 24.501 6.4.1.2).
 		IntegrityProtectionMaxDataRate: &ie.IntegrityProtectionMaxDataRate{
 			Uplink:   0xff,
 			Downlink: 0xff,

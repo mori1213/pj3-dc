@@ -59,6 +59,11 @@ func (x *XnPdu) Unmarshal(data []byte) error {
 }
 
 func xnInterfaceProcessor(conn net.Conn, g *Gnb) {
+	defer func() {
+		if err := conn.Close(); err != nil {
+			g.XnLog.Warnf("Error closing XN connection: %v", err)
+		}
+	}()
 	buffer := make([]byte, 4096)
 	n, err := conn.Read(buffer)
 	if err != nil {
@@ -124,10 +129,14 @@ func buildDCQosFlowPerTNLInformationItem(dlTeid []byte, ranN3Ip string) ie.QosFl
 }
 
 func xnPduSessionResourceSetupProcessor(g *Gnb, conn net.Conn, imsi string, msg *message.PDUSessionResourceSetupRequest) {
+	pduSessionId := int64(constant.PDU_SESSION_ID)
 	var pduSessionResourceSetupRequestTransfer ie.PDUSessionResourceSetupRequestTransfer
 
 	if msg.PDUSessionResourceSetupListSUReq != nil {
 		for _, pduSessionResourceSetupItem := range msg.PDUSessionResourceSetupListSUReq.List {
+			if pduSessionResourceSetupItem.PDUSessionID != nil {
+				pduSessionId = pduSessionResourceSetupItem.PDUSessionID.Value
+			}
 			if pduSessionResourceSetupItem.PDUSessionResourceSetupRequestTransfer == nil {
 				continue
 			}
@@ -145,10 +154,13 @@ func xnPduSessionResourceSetupProcessor(g *Gnb, conn net.Conn, imsi string, msg 
 
 	if pduSessionResourceSetupRequestTransfer.ProtocolIEs != nil {
 		for _, item := range pduSessionResourceSetupRequestTransfer.ProtocolIEs.List {
-			if item.AdditionalULNGUUPTNLInformation == nil || len(item.AdditionalULNGUUPTNLInformation.List) == 0 {
-				continue
+			var nguUpTnlInformation *ie.UPTransportLayerInformation
+			if pduSessionId == constant.PDU_SESSION_ID2 {
+				// TS 38.413 9.3.4.1: use this independent session's UPF endpoint.
+				nguUpTnlInformation = item.ULNGUUPTNLInformation
+			} else if item.AdditionalULNGUUPTNLInformation != nil && len(item.AdditionalULNGUUPTNLInformation.List) != 0 {
+				nguUpTnlInformation = item.AdditionalULNGUUPTNLInformation.List[0].NGUUPTNLInformation
 			}
-			nguUpTnlInformation := item.AdditionalULNGUUPTNLInformation.List[0].NGUUPTNLInformation
 			if nguUpTnlInformation == nil {
 				continue
 			}
@@ -156,6 +168,13 @@ func xnPduSessionResourceSetupProcessor(g *Gnb, conn net.Conn, imsi string, msg 
 				xnUe.SetUlTeid(gtpTunnel.GTPTEID.Value)
 			}
 		}
+	}
+
+	if len(xnUe.GetUlTeid()) != 4 {
+		g.XnLog.Warnln("Missing UPF tunnel for secondary RAN session")
+		g.xnUeConns.Delete(xnUe)
+		xnUe.Release(g.teidGenerator)
+		return
 	}
 
 	// DC QoS Flow per TNL Information
@@ -185,7 +204,11 @@ func xnPduSessionResourceSetupProcessor(g *Gnb, conn net.Conn, imsi string, msg 
 	g.dlTeidToUe.Store(hex.EncodeToString(xnUe.GetDlTeid()), xnUe)
 	g.XnLog.Debugf("Stored XN UE %s with DL TEID %s to dlTeidToUe", xnUe.GetIMSI(), hex.EncodeToString(xnUe.GetDlTeid()))
 
-	g.imsiTodlTeidAndUeType.Store(imsi, dlTeidAndUeType{
+	key := imsi
+	if pduSessionId == constant.PDU_SESSION_ID2 {
+		key = fmt.Sprintf("%s %d", imsi, pduSessionId)
+	}
+	g.imsiTodlTeidAndUeType.Store(key, dlTeidAndUeType{
 		dlTeid: xnUe.GetDlTeid(),
 		ueType: constant.UE_TYPE_XN,
 	})

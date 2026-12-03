@@ -1,9 +1,13 @@
 package gnb
 
 import (
+	"net"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/free-ran-ue/free-ran-ue/v2/constant"
+	"github.com/free-ran-ue/free-ran-ue/v2/logger"
 	"github.com/free5gc/ngap/aper"
 	"github.com/free5gc/ngap/ie"
 	"github.com/free5gc/ngap/message"
@@ -447,4 +451,88 @@ func TestBuildPDUSessionResourceModifyIndicationTransfer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSecondaryPduSessionSetup(t *testing.T) {
+	gnbLogger := logger.NewGnbLogger("error", "", true)
+	g := &Gnb{ranN3Ip: "10.0.1.4", teidGenerator: NewTeidGenerator(), GnbLogger: &gnbLogger}
+	upfTeid := aper.OctetString{0, 0, 0, 42}
+	transfer := &ie.PDUSessionResourceSetupRequestTransfer{
+		ProtocolIEs: &ie.ProtocolIEContainerPDUSessionResourceSetupRequestTransferIEs{
+			List: []ie.PDUSessionResourceSetupRequestTransferIEs{
+				{ULNGUUPTNLInformation: &ie.UPTransportLayerInformation{
+					Choice: &ie.GTPTunnel{
+						GTPTEID:               &ie.GTPTEID{Value: upfTeid},
+						TransportLayerAddress: &ie.TransportLayerAddress{Value: ngapConvertIPAddressToNgap("10.0.1.5")},
+					},
+				}},
+			},
+		},
+	}
+	raw, err := ie.MarshalBinary(transfer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedTransfer := aper.OctetString(raw)
+	request := &message.PDUSessionResourceSetupRequest{
+		PDUSessionResourceSetupListSUReq: &ie.PDUSessionResourceSetupListSUReq{
+			List: []ie.PDUSessionResourceSetupItemSUReq{{
+				PDUSessionID:                           &ie.PDUSessionID{Value: constant.PDU_SESSION_ID2},
+				PDUSessionResourceSetupRequestTransfer: &encodedTransfer,
+			}},
+		},
+	}
+	client, server := net.Pipe()
+	defer func() { _ = client.Close() }()
+	defer func() { _ = server.Close() }()
+	if err := client.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		xnPduSessionResourceSetupProcessor(g, server, "imsi-208930000000001", request)
+		close(done)
+	}()
+	buffer := make([]byte, 4096)
+	n, err := client.Read(buffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	response := &XnPdu{}
+	if err := response.Unmarshal(buffer[:n]); err != nil {
+		t.Fatal(err)
+	}
+	var dlInfo ie.QosFlowPerTNLInformationItem
+	if err := ie.UnmarshalBinary(response.Data, &dlInfo); err != nil {
+		t.Fatal(err)
+	}
+	tunnel := dlInfo.QosFlowPerTNLInformation.UPTransportLayerInformation.Choice.(*ie.GTPTunnel)
+	assert.Equal(t, ngapConvertIPAddressToNgap(g.ranN3Ip), tunnel.TransportLayerAddress.Value)
+	binding, exists := g.imsiTodlTeidAndUeType.Load("imsi-208930000000001 5")
+	if !exists {
+		t.Fatal("secondary session registration missing")
+	}
+	assert.Equal(t, []byte(tunnel.GTPTEID.Value), binding.(dlTeidAndUeType).dlTeid)
+	count := 0
+	g.xnUeConns.Range(func(key, value interface{}) bool {
+		count++
+		assert.Equal(t, []byte(upfTeid), key.(*XnUe).GetUlTeid())
+		return true
+	})
+	assert.Equal(t, 1, count)
+}
+
+func TestSecondSessionDownlinkEndpoint(t *testing.T) {
+	secondaryInfo := buildDCQosFlowPerTNLInformationItem([]byte{0, 0, 0, 42}, "10.0.1.4")
+	raw, err := getPduSessionResourceSetupResponseTransfer(nil, "10.0.1.2", 1, false, secondaryInfo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var transfer ie.PDUSessionResourceSetupResponseTransfer
+	if err := ie.UnmarshalBinary(raw, &transfer); err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, secondaryInfo.QosFlowPerTNLInformation, transfer.DLQosFlowPerTNLInformation)
+	assert.Nil(t, transfer.AdditionalDLQosFlowPerTNLInformation)
 }

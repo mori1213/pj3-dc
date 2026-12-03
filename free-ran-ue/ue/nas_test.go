@@ -5,6 +5,7 @@ import (
 
 	"github.com/free-ran-ue/util"
 	"github.com/free5gc/nas/ie"
+	"github.com/free5gc/nas/message"
 	"github.com/free5gc/openapi/models"
 	"github.com/go-playground/assert"
 )
@@ -143,13 +144,29 @@ var testBuildPduSessionEstablishmentRequestCases = []struct {
 		pduSessionId:  4,
 		expectedError: nil,
 	},
+	{
+		name:          "secondPduSessionEstablishmentRequest",
+		pduSessionId:  5,
+		expectedError: nil,
+	},
 }
 
 func TestBuildPduSessionEstablishmentRequest(t *testing.T) {
 	for _, testCase := range testBuildPduSessionEstablishmentRequestCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			_, err := buildPduSessionEstablishmentRequest(testCase.pduSessionId)
+			raw, err := buildPduSessionEstablishmentRequest(testCase.pduSessionId)
 			assert.Equal(t, testCase.expectedError, err)
+			if err != nil {
+				return
+			}
+			request := &message.PDUSessEstReq{}
+			if err := request.UnmarshalBinary(raw); err != nil {
+				t.Fatal(err)
+			}
+			assert.Equal(t, testCase.pduSessionId, request.PDUSessId)
+			assert.Equal(t, testCase.pduSessionId, request.PTI)
+			transport := buildUlNasTransportMessage(raw, testCase.pduSessionId, ie.ReqType_InitialReq, "internet", &models.Snssai{Sst: 1, Sd: "010203"})
+			assert.Equal(t, testCase.pduSessionId, transport.PDUSessID.Value)
 		})
 	}
 }

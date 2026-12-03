@@ -137,5 +137,8 @@ func ueFunc(cmd *cobra.Command, args []string) {
 
 func updateUeConfig(ueConfig *model.UeConfig, baseMsinInt int, baseUeTunnelDevice string, num, msinLength int) {
 	ueConfig.Ue.Msin = fmt.Sprintf("%0*d", msinLength, baseMsinInt+num)
+	if ueConfig.Ue.RanDataPlanePort2 != 0 {
+		num *= 2
+	}
 	ueConfig.Ue.UeTunnelDevice = fmt.Sprintf("%s%d", baseUeTunnelDevice, num)
 }

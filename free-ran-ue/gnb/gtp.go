@@ -154,14 +154,14 @@ func forwardPacketToUe(gtpPacket []byte, ranDataPlaneServer *net.UDPConn, dlTeid
 	}
 
 	switch u := ue.(type) {
-	case *RanUe:
-		gnbLogger.GtpLog.Debugf("Loaded UE %s for DL TEID: %s", u.GetMobileIdentityIMSI(), teid)
+	case *pduSession:
+		gnbLogger.GtpLog.Debugf("Loaded PDU session for DL TEID: %s", teid)
 		dataPlaneAddress := u.GetDataPlaneAddress()
 		if dataPlaneAddress == nil {
-			gnbLogger.GtpLog.Warnf("RAN UE %s data plane address not set yet, dropping packet", u.GetMobileIdentityIMSI())
+			gnbLogger.GtpLog.Warnf("PDU session data plane address not set for DL TEID %s, dropping packet", teid)
 			return
 		}
-		n, err := ranDataPlaneServer.WriteToUDP(payload, dataPlaneAddress)
+		n, err := u.dataPlaneServer.WriteToUDP(payload, dataPlaneAddress)
 		if err != nil {
 			gnbLogger.GtpLog.Warnf("Error writing GTP packet to RAN UE: %v", err)
 			return
@@ -205,6 +205,10 @@ func parseGtpPacket(gtpPacket []byte) (string, []byte, error) {
 
 	if isNextExtensionHeader || isSequenceNumber || isNPDUNumber {
 		headerLength += 3
+		if !isNextExtensionHeader {
+			// TS 29.281 5.1: Next Extension Header Type is present even when E is zero.
+			headerLength += 1
+		}
 	}
 
 	if !isNextExtensionHeader {
